@@ -29,6 +29,13 @@ pub type Stream = Box<dyn Io>;
 /// Opens a plain TCP connection to a named device.
 pub trait Dialer {
     fn dial(&self, host: &str, port: u16) -> impl Future<Output = io::Result<Stream>>;
+
+    /// The full name of the device `host` names, when `host` is a short one
+    /// (`nas` for `nas.tail1234.ts.net`). Certificates are issued for full
+    /// names, so that is the name a secure connection asks for and checks.
+    fn full_name(&self, _host: &str) -> Option<String> {
+        None
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -118,6 +125,8 @@ impl<D: Dialer> Site<D> {
         }
         // IPv6 addresses are written in brackets in an address, but not in a certificate.
         let name = host.trim_start_matches('[').trim_end_matches(']');
+        let full = self.dialer.full_name(name);
+        let name = full.as_deref().unwrap_or(name);
         let stream = tls::connect(self.tls.clone(), name, stream).await.map_err(Error::Tls)?;
         Ok(Box::new(stream))
     }
@@ -253,6 +262,8 @@ mod tests {
     use crate::http::tests::{local, request, serve, text};
 
     const HOST: &str = "nas.tail1234.ts.net";
+    /// The same device by its short name.
+    const SHORT: &str = "nas";
 
     /// A device with a web site on 80, the same over TLS on 443, and an
     /// echoing WebSocket on 8080.
@@ -264,7 +275,7 @@ mod tests {
 
     impl Dialer for Device {
         async fn dial(&self, host: &str, port: u16) -> io::Result<Stream> {
-            if host != HOST {
+            if host != HOST && host != SHORT {
                 return Err(io::Error::new(io::ErrorKind::NotFound, "no such device"));
             }
             self.dials.set(self.dials.get() + 1);
@@ -322,6 +333,10 @@ mod tests {
             }
             Ok(Box::new(ours))
         }
+
+        fn full_name(&self, host: &str) -> Option<String> {
+            (host == SHORT).then(|| HOST.to_owned())
+        }
     }
 
     /// The device, and a site handle that trusts its certificate.
@@ -366,6 +381,19 @@ mod tests {
                 .unwrap();
             assert_eq!(head.status, 200);
             assert_eq!(text(body).await, format!("POST /echo host={HOST} x=- cookie=- body=secret"));
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn checks_a_short_name_against_the_full_one() {
+        local(async {
+            let site = device();
+            // The certificate names only the full name; the page keeps the short one.
+            let (head, body, _) =
+                site.request(request("GET", &format!("https://{SHORT}/echo"), &[], "")).await.unwrap();
+            assert_eq!(head.status, 200);
+            assert!(text(body).await.contains(&format!("host={SHORT} ")));
         })
         .await;
     }

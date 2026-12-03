@@ -44,6 +44,7 @@ async fn pair(relay: &str) -> Result<Pair, Error> {
         id,
         key: key.public,
         addresses: vec![address],
+        services: Vec::new(),
         relay_region: Some(REGION),
     };
 
@@ -100,21 +101,24 @@ pub async fn path(relay: &str) -> Result<(), Error> {
 pub async fn netmap() -> Result<String, Error> {
     use ts_keys::{DiscoKeyPair, MachineKeyPair};
 
-    let device = |id: u32, name: &str, extra: &str| {
+    // `routes` is what the device answers for besides its own addresses.
+    let device = |id: u32, name: &str, routes: &str, extra: &str| {
         format!(
-            r#"{{"ID":{id},"StableID":"n{id}","Name":"{name}.tail1234.ts.net.","Key":"{}","Machine":"{}","DiscoKey":"{}","Addresses":["100.64.0.{id}/32","fd7a:115c:a1e0::{id}/128"],"AllowedIPs":["100.64.0.{id}/32","fd7a:115c:a1e0::{id}/128"],"HomeDERP":1,"Cap":130,"MachineAuthorized":true,"Created":"2026-01-01T00:00:00Z"{extra}}}"#,
+            r#"{{"ID":{id},"StableID":"n{id}","Name":"{name}.tail1234.ts.net.","Key":"{}","Machine":"{}","DiscoKey":"{}","Addresses":["100.64.0.{id}/32","fd7a:115c:a1e0::{id}/128"],"AllowedIPs":["100.64.0.{id}/32","fd7a:115c:a1e0::{id}/128"{routes}],"HomeDERP":1,"Cap":130,"MachineAuthorized":true,"Created":"2026-01-01T00:00:00Z"{extra}}}"#,
             NodeKeyPair::random().public,
             MachineKeyPair::random().public,
             DiscoKeyPair::random().public,
         )
     };
     let update = format!(
-        r#"{{"Node":{},"Peers":[{},{},{},{}],"DERPMap":{{"Regions":{{"1":{{"RegionID":1,"RegionCode":"nyc","RegionName":"New York City","Nodes":[{{"Name":"1f","RegionID":1,"HostName":"derp1.tailscale.com"}}]}}}}}},"PacketFilter":[{{"SrcIPs":["*"],"DstPorts":[{{"IP":"*","Ports":{{"First":0,"Last":65535}}}}]}}],"Domain":"example.com"}}"#,
-        device(1, "porthole", r#","Online":true"#),
-        device(2, "nas", r#","Online":true"#),
-        device(3, "laptop", r#","Online":false"#),
-        device(4, "phone", r#","Online":false,"LastSeen":"2026-11-01T12:00:00Z""#),
-        device(5, "pi", ""),
+        r#"{{"Node":{},"Peers":[{},{},{},{}],"DERPMap":{{"Regions":{{"1":{{"RegionID":1,"RegionCode":"nyc","RegionName":"New York City","Nodes":[{{"Name":"1f","RegionID":1,"HostName":"derp1.tailscale.com"}}]}}}}}},"PacketFilter":[{{"SrcIPs":["*"],"DstPorts":[{{"IP":"*","Ports":{{"First":0,"Last":65535}}}}]}}],"DNSConfig":{{"Proxied":true,"ExtraRecords":[{{"Name":"hp.tail1234.ts.net.","Value":"fd7a:115c:a1e0::99"}},{{"Name":"hp.tail1234.ts.net.","Value":"100.100.0.99"}},{{"Name":"printer.tail1234.ts.net.","Value":"192.168.1.9"}}]}},"Domain":"example.com"}}"#,
+        device(1, "porthole", "", r#","Online":true"#),
+        // Hosts the service `hp`, and routes a subnet and one address in it.
+        device(2, "nas", r#","100.100.0.99/32","fd7a:115c:a1e0::99/128","192.168.1.0/24","192.168.1.9/32""#, r#","Online":true"#),
+        // Hosts `hp` too, but is offline.
+        device(3, "laptop", r#","100.100.0.99/32","fd7a:115c:a1e0::99/128""#, r#","Online":false"#),
+        device(4, "phone", "", r#","Online":false,"LastSeen":"2026-11-01T12:00:00Z""#),
+        device(5, "pi", "", ""),
     );
     // Parsed once directly, so a mistake in the update above is reported
     // with its reason instead of as a silent end of the stream.
@@ -131,12 +135,35 @@ pub async fn netmap() -> Result<String, Error> {
     // Everything the client does with a device list, on an engine of its own.
     let engine = Engine::new(NodeKeyPair::random());
     engine.set_relays(netmap.relay_hosts());
-    engine.set_peers(&netmap.engine_peers());
+    let peers = netmap.engine_peers();
+    engine.set_peers(&peers);
     engine
         .set_addresses(netmap.addresses().ok_or_else(|| failed("the update had no addresses for this device"))?)
         .await?;
     if netmap.resolve("nas").is_none() || netmap.resolve("NAS.tail1234.ts.net").is_none() {
         return Err(failed("a device could not be found by name"));
+    }
+    // A service is found by its name, and reached through the one device
+    // that hosts it and is online.
+    let service: IpAddr = [100, 100, 0, 99].into();
+    if netmap.resolve("hp") != Some(service) || netmap.resolve("HP.tail1234.ts.net.") != Some(service) {
+        return Err(failed("a service could not be found by name"));
+    }
+    // Certificates name the full name, so a short one is filled out.
+    if netmap.full_name("hp").as_deref() != Some("hp.tail1234.ts.net")
+        || netmap.full_name("NAS").as_deref() != Some("nas.tail1234.ts.net")
+        || netmap.full_name("nobody").is_some()
+    {
+        return Err(failed("a short name was not filled out to the full one"));
+    }
+    let nas = netmap.resolve("nas");
+    let hosts: Vec<_> = peers.iter().filter(|p| p.services.contains(&service)).collect();
+    if hosts.len() != 1 || nas.is_none_or(|nas| !hosts[0].addresses.contains(&nas)) || hosts[0].services.len() != 2 {
+        return Err(failed("a service was not routed to the device that hosts it"));
+    }
+    // Subnet routes are not followed, even for a single address.
+    if peers.iter().any(|p| p.services.iter().any(|a| a.to_string().starts_with("192.168."))) {
+        return Err(failed("an address behind a subnet router was routed"));
     }
     netmap.to_json().ok_or_else(|| failed("there was no device list to show"))
 }

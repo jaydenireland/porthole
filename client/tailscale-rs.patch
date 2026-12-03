@@ -66,6 +66,48 @@ index 96e9bf2..3fcb0ae 100644
  #[tracing::instrument(skip_all, fields(%control_url), ret, err, level = "trace")]
  pub async fn fetch_control_key(control_url: &Url) -> Result<MachinePublicKey, ConnectionError> {
      let mut key_url = control_url.join("/key")?;
+diff --git a/crates/control_plane/ts_control/src/client/map_stream.rs b/crates/control_plane/ts_control/src/client/map_stream.rs
+index a3c7ded..442401f 100644
+--- a/crates/control_plane/ts_control/src/client/map_stream.rs
++++ b/crates/control_plane/ts_control/src/client/map_stream.rs
+@@ -97,6 +97,9 @@ pub struct StateUpdate {
+     pub pop_browser_url: Option<Url>,
+     /// New dial plan sent by control.
+     pub dial_plan: Option<DialPlan>,
++    /// The extra MagicDNS address records, as `(name, address)` with no trailing dot on the
++    /// name. Tailscale Services are named this way. A new list replaces the one before.
++    pub dns_records: Option<Vec<(String, core::net::IpAddr)>>,
+ }
+ 
+ /// Read a stream of netmap responses from `reader`, converting them into `StateUpdate`s.
+@@ -130,6 +133,19 @@ pub fn map_stream(reader: impl AsyncRead + Unpin) -> impl Stream<Item = StateUpd
+         tracing::trace!(?msg_len, ?map_response);
+ 
+         let packetfilter = packet_filter(&map_response);
++        let dns_records = map_response.dns_config.as_ref().map(|dns| {
++            dns.extra_records
++                .iter()
++                .filter_map(|record| match *record {
++                    ts_control_serde::DnsRecord::A { name, value } => Some((name, value.into())),
++                    ts_control_serde::DnsRecord::AAAA { name, value } => {
++                        Some((name, value.into()))
++                    }
++                    ts_control_serde::DnsRecord::Other { .. } => None,
++                })
++                .map(|(name, value)| (name.trim_end_matches('.').to_ascii_lowercase(), value))
++                .collect()
++        });
+ 
+         fn nonempty<T>(x: &Option<Vec<T>>) -> bool {
+             x.as_ref().is_some_and(|x| !x.is_empty())
+@@ -212,6 +228,7 @@ pub fn map_stream(reader: impl AsyncRead + Unpin) -> impl Stream<Item = StateUpd
+                         .ok()
+                 }),
+                 dial_plan: map_response.control_dial_plan.map(Into::into),
++                dns_records,
+             },
+             reader,
+         ))
 diff --git a/crates/control_plane/ts_control/src/client/mod.rs b/crates/control_plane/ts_control/src/client/mod.rs
 index ca1d5e9..8ec55fd 100644
 --- a/crates/control_plane/ts_control/src/client/mod.rs

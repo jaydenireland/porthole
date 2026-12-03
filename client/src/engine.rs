@@ -66,6 +66,8 @@ pub struct Peer {
     pub key: NodePublicKey,
     /// Its tailnet addresses.
     pub addresses: Vec<IpAddr>,
+    /// The addresses of the Tailscale Services reached through it.
+    pub services: Vec<IpAddr>,
     /// The relay region it listens on, if it has told the control server.
     pub relay_region: Option<u32>,
 }
@@ -413,7 +415,7 @@ impl Engine {
                 // Tailscale does not use WireGuard's optional extra key.
                 [0u8; 32],
             ));
-            for address in &peer.addresses {
+            for address in peer.addresses.iter().chain(&peer.services) {
                 out_routes.insert((*address).into(), Outbound::Wireguard(id));
                 sources.insert((*address).into(), id);
             }

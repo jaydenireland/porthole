@@ -20,7 +20,7 @@ one. Most self-hosted web apps run fine that way, and a few features cannot.
 | Dashboards, admin pages and internal tools | Anything that is not a web page: SSH, file shares, remote desktop |
 | Username and password logins, and the sessions that follow | Sign in with Google, other third-party sign-in, and passkeys, which are tied to a site's real address |
 | Pages that update over WebSockets | Apps that connect browsers directly to each other, such as video calls |
-| HTTP and HTTPS on any port, by device name or address | Fast video and large downloads: traffic always goes through Tailscale's relays |
+| HTTP and HTTPS on any port, by device name, Tailscale Service name or address | Fast video and large downloads: traffic always goes through Tailscale's relays |
 
 Subnet routers and tailnet lock are not supported. `client/README.md` says why.
 

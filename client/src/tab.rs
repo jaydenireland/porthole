@@ -80,7 +80,7 @@ pub(crate) struct Tunnel(Rc<Net>);
 impl Dialer for Tunnel {
     async fn dial(&self, host: &str, port: u16) -> std::io::Result<Stream> {
         let address = self.0.netmap.borrow().resolve(host).ok_or_else(|| {
-            std::io::Error::new(std::io::ErrorKind::NotFound, format!("no device is called {host}"))
+            std::io::Error::new(std::io::ErrorKind::NotFound, format!("no device or service is called {host}"))
         })?;
         let stream = self
             .0
@@ -91,6 +91,10 @@ impl Dialer for Tunnel {
         // The socket speaks the `futures` flavour of async I/O; hyper,
         // rustls and tungstenite here speak tokio's.
         Ok(Box::new(stream.compat()))
+    }
+
+    fn full_name(&self, host: &str) -> Option<String> {
+        self.0.netmap.borrow().full_name(host)
     }
 }
 

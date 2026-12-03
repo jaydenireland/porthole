@@ -21,6 +21,8 @@ anything, and Go's compiler decides which WebAssembly features it uses.
   device, and gives the address where the user signs in.
 - Follows the device list and the relay list, chooses the nearest relay and
   tells the control server, so other devices can answer.
+- Finds [Tailscale Services](https://tailscale.com/docs/features/tailscale-services)
+  by name and reaches each through a device that hosts it.
 - Passes packets through a Tailscale relay (DERP) over a WebSocket, with
   WireGuard and TCP on top.
 - What pages use: HTTP and HTTPS requests with the certificate checked,
@@ -49,7 +51,9 @@ choosing another.
 ## Decided, and why
 
 - **Subnet routers are out of scope.** Only devices' own tailnet addresses
-  are reachable, not addresses behind a device that routes for others.
+  and the addresses of Tailscale Services are reachable, not addresses
+  behind a device that routes for others. A service address is told from a
+  subnet route by being a single address in Tailscale's own ranges.
 - **Tailnet lock is out of scope.** tailscale-rs does not check tailnet lock
   signatures, so a tailnet that uses it gets no protection from it here.
 - **The tailnet's access rules are not applied to arriving packets.** The
